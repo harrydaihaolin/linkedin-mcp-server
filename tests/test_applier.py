@@ -215,3 +215,190 @@ class TestApplyEngineSampling:
         value, source = await engine._sample_answer("Some question", "Job", "Co")
         assert value is None
         assert source == "llm_sampling"
+
+
+def _make_mock_locator(*, visible=True, checked=False, value="", attribute_value=None, **overrides):
+    """Helper: create a mock Patchright Locator."""
+    loc = MagicMock()
+    loc.is_visible = AsyncMock(return_value=visible)
+    loc.is_checked = AsyncMock(return_value=checked)
+    loc.fill = AsyncMock()
+    loc.check = AsyncMock()
+    loc.set_input_files = AsyncMock()
+    loc.click = AsyncMock()
+    loc.get_attribute = AsyncMock(return_value=attribute_value)
+    loc.inner_text = AsyncMock(return_value=value)
+    loc.count = AsyncMock(return_value=(1 if visible else 0))
+    loc.evaluate = AsyncMock(return_value=value)
+    loc.select_option = AsyncMock()
+    loc.all = AsyncMock(return_value=[])
+    loc.first = loc
+    for key, val in overrides.items():
+        setattr(loc, key, val)
+    return loc
+
+
+def _make_mock_modal(field_map: dict):
+    """Build a mock modal locator that routes selectors to mock locators."""
+    modal = MagicMock()
+    modal.is_visible = AsyncMock(return_value=True)
+    modal.evaluate = AsyncMock(return_value="")
+
+    def locator_side_effect(selector):
+        return field_map.get(selector, _make_mock_locator(visible=False))
+
+    modal.locator = MagicMock(side_effect=locator_side_effect)
+    return modal
+
+
+class TestApplyEngineFieldHandlers:
+    def _make_engine(self, tmp_path, **profile_kwargs):
+        from linkedin_mcp_server.tools.apply_profile import ApplyProfile
+        from linkedin_mcp_server.scraping.applier import ApplyEngine
+
+        resume = tmp_path / "resume.pdf"
+        resume.write_bytes(b"%PDF")
+        profile = ApplyProfile(resume_path=str(resume), **profile_kwargs)
+        page = MagicMock()
+        ctx = MagicMock()
+        sampling_result = MagicMock()
+        sampling_result.text = "sampled answer"
+        ctx.sample = AsyncMock(return_value=sampling_result)
+        return ApplyEngine(page, ctx, profile)
+
+    async def test_file_upload_sets_resume(self, tmp_path):
+        engine = self._make_engine(tmp_path)
+        upload_input = _make_mock_locator(visible=True)
+        upload_input.all = AsyncMock(return_value=[upload_input])
+
+        field_map = {
+            'input[type="file"]': upload_input,
+            'input[type="text"], input[type="number"], input[type="email"], input[type="tel"]': _make_mock_locator(visible=False),
+            "select": _make_mock_locator(visible=False),
+            'input[type="radio"]': _make_mock_locator(visible=False),
+            "textarea": _make_mock_locator(visible=False),
+            'input[type="checkbox"]': _make_mock_locator(visible=False),
+        }
+        modal = _make_mock_modal(field_map)
+
+        questions = []
+        await engine._fill_step(modal, "Engineer", "Acme", questions)
+
+        upload_input.set_input_files.assert_awaited_once_with(engine._profile.resume_path)
+        assert any(q["field"] == "Resume" for q in questions)
+
+    async def test_text_input_filled_from_profile(self, tmp_path):
+        engine = self._make_engine(tmp_path, phone_number="555-1234")
+        text_input = _make_mock_locator(visible=True)
+        text_input.all = AsyncMock(return_value=[text_input])
+        text_input.get_attribute = AsyncMock(return_value="Phone number")
+
+        no_loc = _make_mock_locator(visible=False)
+        no_loc.all = AsyncMock(return_value=[])
+        field_map = {
+            'input[type="file"]': no_loc,
+            'input[type="text"], input[type="number"], input[type="email"], input[type="tel"]': text_input,
+            "select": no_loc,
+            'input[type="radio"]': no_loc,
+            "textarea": no_loc,
+            'input[type="checkbox"]': no_loc,
+        }
+        modal = _make_mock_modal(field_map)
+
+        questions = []
+        await engine._fill_step(modal, "Engineer", "Acme", questions)
+
+        text_input.fill.assert_awaited_once_with("555-1234")
+        assert any(q["answer"] == "555-1234" and q["source"] == "profile" for q in questions)
+
+    async def test_text_input_falls_back_to_sampling(self, tmp_path):
+        engine = self._make_engine(tmp_path)
+        text_input = _make_mock_locator(visible=True)
+        text_input.all = AsyncMock(return_value=[text_input])
+        text_input.get_attribute = AsyncMock(return_value="Describe your greatest strength")
+
+        no_loc = _make_mock_locator(visible=False)
+        no_loc.all = AsyncMock(return_value=[])
+        field_map = {
+            'input[type="file"]': no_loc,
+            'input[type="text"], input[type="number"], input[type="email"], input[type="tel"]': text_input,
+            "select": no_loc,
+            'input[type="radio"]': no_loc,
+            "textarea": no_loc,
+            'input[type="checkbox"]': no_loc,
+        }
+        modal = _make_mock_modal(field_map)
+
+        questions = []
+        await engine._fill_step(modal, "Engineer", "Acme", questions)
+
+        text_input.fill.assert_awaited_once_with("sampled answer")
+        assert any(q["source"] == "llm_sampling" for q in questions)
+
+    async def test_unchecked_checkbox_gets_checked(self, tmp_path):
+        engine = self._make_engine(tmp_path)
+        cb = _make_mock_locator(visible=True, checked=False)
+        cb.all = AsyncMock(return_value=[cb])
+
+        no_loc = _make_mock_locator(visible=False)
+        no_loc.all = AsyncMock(return_value=[])
+        field_map = {
+            'input[type="file"]': no_loc,
+            'input[type="text"], input[type="number"], input[type="email"], input[type="tel"]': no_loc,
+            "select": no_loc,
+            'input[type="radio"]': no_loc,
+            "textarea": no_loc,
+            'input[type="checkbox"]': cb,
+        }
+        modal = _make_mock_modal(field_map)
+
+        questions = []
+        await engine._fill_step(modal, "Engineer", "Acme", questions)
+
+        cb.check.assert_awaited_once()
+
+    async def test_already_checked_checkbox_not_rechecked(self, tmp_path):
+        engine = self._make_engine(tmp_path)
+        cb = _make_mock_locator(visible=True, checked=True)
+        cb.all = AsyncMock(return_value=[cb])
+
+        no_loc = _make_mock_locator(visible=False)
+        no_loc.all = AsyncMock(return_value=[])
+        field_map = {
+            'input[type="file"]': no_loc,
+            'input[type="text"], input[type="number"], input[type="email"], input[type="tel"]': no_loc,
+            "select": no_loc,
+            'input[type="radio"]': no_loc,
+            "textarea": no_loc,
+            'input[type="checkbox"]': cb,
+        }
+        modal = _make_mock_modal(field_map)
+
+        questions = []
+        await engine._fill_step(modal, "Engineer", "Acme", questions)
+
+        cb.check.assert_not_awaited()
+
+    async def test_textarea_filled_from_cover_letter(self, tmp_path):
+        engine = self._make_engine(tmp_path, cover_letter="I am excited to apply.")
+        ta = _make_mock_locator(visible=True)
+        ta.all = AsyncMock(return_value=[ta])
+        ta.get_attribute = AsyncMock(return_value="Cover letter")
+
+        no_loc = _make_mock_locator(visible=False)
+        no_loc.all = AsyncMock(return_value=[])
+        field_map = {
+            'input[type="file"]': no_loc,
+            'input[type="text"], input[type="number"], input[type="email"], input[type="tel"]': no_loc,
+            "select": no_loc,
+            'input[type="radio"]': no_loc,
+            "textarea": ta,
+            'input[type="checkbox"]': no_loc,
+        }
+        modal = _make_mock_modal(field_map)
+
+        questions = []
+        await engine._fill_step(modal, "Engineer", "Acme", questions)
+
+        ta.fill.assert_awaited_once_with("I am excited to apply.")
+        assert any(q["source"] == "profile" for q in questions)
