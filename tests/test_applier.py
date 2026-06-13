@@ -402,3 +402,147 @@ class TestApplyEngineFieldHandlers:
 
         ta.fill.assert_awaited_once_with("I am excited to apply.")
         assert any(q["source"] == "profile" for q in questions)
+
+
+class TestApplyEngineModalLoop:
+    def _make_engine(self, tmp_path):
+        from linkedin_mcp_server.tools.apply_profile import ApplyProfile
+        from linkedin_mcp_server.scraping.applier import ApplyEngine
+
+        resume = tmp_path / "resume.pdf"
+        resume.write_bytes(b"%PDF")
+        profile = ApplyProfile(resume_path=str(resume), phone_number="555-1234")
+        page = MagicMock()
+        page.goto = AsyncMock()
+        page.evaluate = AsyncMock(return_value="Software Engineer at Acme | LinkedIn")
+        ctx = MagicMock()
+        ctx.sample = AsyncMock()
+        return ApplyEngine(page, ctx, profile), page
+
+    def _make_page_for_modal(self, page, *, easy_apply_visible=True, nav_sequence):
+        """
+        Configure page.locator() calls for a modal loop test.
+
+        nav_sequence: list of button states per iteration.
+        Each element is one of: "next", "review", "submit".
+        """
+        from linkedin_mcp_server.scraping.applier import (
+            _EASY_APPLY_SELECTOR,
+            _MODAL_SELECTOR,
+            _NEXT_BTN_SELECTOR,
+            _REVIEW_BTN_SELECTOR,
+            _SUBMIT_BTN_SELECTOR,
+            _DISCARD_BTN_SELECTOR,
+        )
+
+        easy_btn = _make_mock_locator(visible=easy_apply_visible)
+        modal_loc = _make_mock_locator(visible=True)
+        modal_loc.all = AsyncMock(return_value=[])
+        modal_loc.evaluate = AsyncMock(return_value="")
+        modal_loc.locator = MagicMock(return_value=_make_mock_locator(visible=False, all=AsyncMock(return_value=[])))
+
+        call_counts = {"iteration": 0}
+
+        submit_btn = MagicMock()
+        review_btn = MagicMock()
+        next_btn = MagicMock()
+        discard_btn = MagicMock()
+        discard_btn.first = _make_mock_locator(visible=True)
+
+        async def submit_visible(timeout=None):
+            idx = call_counts["iteration"]
+            return nav_sequence[idx] == "submit" if idx < len(nav_sequence) else False
+
+        async def review_visible(timeout=None):
+            idx = call_counts["iteration"]
+            return nav_sequence[idx] == "review" if idx < len(nav_sequence) else False
+
+        async def next_visible(timeout=None):
+            idx = call_counts["iteration"]
+            visible = nav_sequence[idx] == "next" if idx < len(nav_sequence) else False
+            if visible:
+                call_counts["iteration"] += 1
+            return visible
+
+        submit_btn.is_visible = AsyncMock(side_effect=submit_visible)
+        submit_btn.click = AsyncMock(side_effect=lambda: call_counts.update({"iteration": call_counts["iteration"] + 1}))
+        review_btn.is_visible = AsyncMock(side_effect=review_visible)
+        review_btn.click = AsyncMock(side_effect=lambda: call_counts.update({"iteration": call_counts["iteration"] + 1}))
+        next_btn.is_visible = AsyncMock(side_effect=next_visible)
+        next_btn.click = AsyncMock()
+
+        def locator_factory(selector):
+            if selector == _EASY_APPLY_SELECTOR:
+                wrapper = MagicMock()
+                wrapper.first = easy_btn
+                return wrapper
+            if selector == _MODAL_SELECTOR:
+                return modal_loc
+            if selector == _SUBMIT_BTN_SELECTOR:
+                return submit_btn
+            if selector == _REVIEW_BTN_SELECTOR:
+                return review_btn
+            if selector == _NEXT_BTN_SELECTOR:
+                return next_btn
+            if selector == _DISCARD_BTN_SELECTOR:
+                return discard_btn
+            return _make_mock_locator(visible=False)
+
+        page.locator = MagicMock(side_effect=locator_factory)
+
+    async def test_single_step_apply_submits(self, tmp_path, monkeypatch):
+        import asyncio
+        monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+        engine, page = self._make_engine(tmp_path)
+        self._make_page_for_modal(page, nav_sequence=["submit"])
+
+        monkeypatch.setattr(engine, "_fill_step", AsyncMock())
+
+        result = await engine.apply("99999")
+
+        assert result["status"] == "applied"
+        assert result["job_id"] == "99999"
+        assert result["steps_completed"] == 1
+
+    async def test_multi_step_apply(self, tmp_path, monkeypatch):
+        import asyncio
+        monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+        engine, page = self._make_engine(tmp_path)
+        self._make_page_for_modal(page, nav_sequence=["next", "next", "submit"])
+
+        monkeypatch.setattr(engine, "_fill_step", AsyncMock())
+
+        result = await engine.apply("99999")
+
+        assert result["status"] == "applied"
+        assert result["steps_completed"] == 3
+
+    async def test_dry_run_discards_without_submit(self, tmp_path, monkeypatch):
+        import asyncio
+        monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+        engine, page = self._make_engine(tmp_path)
+        self._make_page_for_modal(page, nav_sequence=["submit"])
+
+        monkeypatch.setattr(engine, "_fill_step", AsyncMock())
+
+        result = await engine.apply("99999", dry_run=True)
+
+        assert result["status"] == "dry_run"
+        assert result["job_id"] == "99999"
+        # Verify submit was NOT clicked
+        from linkedin_mcp_server.scraping.applier import _DISCARD_BTN_SELECTOR
+        discard = page.locator(_DISCARD_BTN_SELECTOR)
+        discard.first.click.assert_awaited_once()
+
+    async def test_review_then_submit(self, tmp_path, monkeypatch):
+        import asyncio
+        monkeypatch.setattr(asyncio, "sleep", AsyncMock())
+        engine, page = self._make_engine(tmp_path)
+        self._make_page_for_modal(page, nav_sequence=["next", "review", "submit"])
+
+        monkeypatch.setattr(engine, "_fill_step", AsyncMock())
+
+        result = await engine.apply("99999")
+
+        assert result["status"] == "applied"
+        assert result["steps_completed"] == 3
