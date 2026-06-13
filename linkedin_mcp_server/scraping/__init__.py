@@ -1,5 +1,6 @@
 """Scraping engine using innerText extraction."""
 
+from .applier import ApplyEngine
 from .extractor import LinkedInExtractor
 from .fields import (
     COMPANY_SECTIONS,
@@ -9,6 +10,7 @@ from .fields import (
 )
 
 __all__ = [
+    "ApplyEngine",
     "COMPANY_SECTIONS",
     "LinkedInExtractor",
     "PERSON_SECTIONS",

@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
 from pydantic import ValidationError
 
@@ -106,7 +108,9 @@ class TestApplyEngineMatching:
 
     def test_match_bool_authorized_no(self):
         engine = self._make_engine(authorized_to_work=False)
-        value, source = engine._match_profile_bool("Are you authorized to work in the US?")
+        value, source = engine._match_profile_bool(
+            "Are you authorized to work in the US?"
+        )
         assert value == "No"
         assert source == "profile"
 
@@ -116,15 +120,14 @@ class TestApplyEngineMatching:
         assert value is None
 
 
-from unittest.mock import AsyncMock, MagicMock
-
-
 class TestApplyEngineEarlyExits:
     def _make_engine(self, tmp_path, **profile_kwargs):
         from linkedin_mcp_server.tools.apply_profile import ApplyProfile
         from linkedin_mcp_server.scraping.applier import ApplyEngine
 
-        profile = ApplyProfile(resume_path=str(tmp_path / "resume.pdf"), **profile_kwargs)
+        profile = ApplyProfile(
+            resume_path=str(tmp_path / "resume.pdf"), **profile_kwargs
+        )
         page = MagicMock()
         page.goto = AsyncMock()
         page.evaluate = AsyncMock(return_value="Software Engineer at Acme | LinkedIn")
@@ -217,7 +220,9 @@ class TestApplyEngineSampling:
         assert source == "llm_sampling"
 
 
-def _make_mock_locator(*, visible=True, checked=False, value="", attribute_value=None, **overrides):
+def _make_mock_locator(
+    *, visible=True, checked=False, value="", attribute_value=None, **overrides
+):
     """Helper: create a mock Patchright Locator."""
     loc = MagicMock()
     loc.is_visible = AsyncMock(return_value=visible)
@@ -273,7 +278,9 @@ class TestApplyEngineFieldHandlers:
 
         field_map = {
             'input[type="file"]': upload_input,
-            'input[type="text"], input[type="number"], input[type="email"], input[type="tel"]': _make_mock_locator(visible=False),
+            'input[type="text"], input[type="number"], input[type="email"], input[type="tel"]': _make_mock_locator(
+                visible=False
+            ),
             "select": _make_mock_locator(visible=False),
             'input[type="radio"]': _make_mock_locator(visible=False),
             "textarea": _make_mock_locator(visible=False),
@@ -284,7 +291,9 @@ class TestApplyEngineFieldHandlers:
         questions = []
         await engine._fill_step(modal, "Engineer", "Acme", questions)
 
-        upload_input.set_input_files.assert_awaited_once_with(engine._profile.resume_path)
+        upload_input.set_input_files.assert_awaited_once_with(
+            engine._profile.resume_path
+        )
         assert any(q["field"] == "Resume" for q in questions)
 
     async def test_text_input_filled_from_profile(self, tmp_path):
@@ -309,13 +318,17 @@ class TestApplyEngineFieldHandlers:
         await engine._fill_step(modal, "Engineer", "Acme", questions)
 
         text_input.fill.assert_awaited_once_with("555-1234")
-        assert any(q["answer"] == "555-1234" and q["source"] == "profile" for q in questions)
+        assert any(
+            q["answer"] == "555-1234" and q["source"] == "profile" for q in questions
+        )
 
     async def test_text_input_falls_back_to_sampling(self, tmp_path):
         engine = self._make_engine(tmp_path)
         text_input = _make_mock_locator(visible=True)
         text_input.all = AsyncMock(return_value=[text_input])
-        text_input.get_attribute = AsyncMock(return_value="Describe your greatest strength")
+        text_input.get_attribute = AsyncMock(
+            return_value="Describe your greatest strength"
+        )
 
         no_loc = _make_mock_locator(visible=False)
         no_loc.all = AsyncMock(return_value=[])
@@ -439,7 +452,11 @@ class TestApplyEngineModalLoop:
         modal_loc = _make_mock_locator(visible=True)
         modal_loc.all = AsyncMock(return_value=[])
         modal_loc.evaluate = AsyncMock(return_value="")
-        modal_loc.locator = MagicMock(return_value=_make_mock_locator(visible=False, all=AsyncMock(return_value=[])))
+        modal_loc.locator = MagicMock(
+            return_value=_make_mock_locator(
+                visible=False, all=AsyncMock(return_value=[])
+            )
+        )
 
         call_counts = {"iteration": 0}
 
@@ -465,9 +482,17 @@ class TestApplyEngineModalLoop:
             return visible
 
         submit_btn.is_visible = AsyncMock(side_effect=submit_visible)
-        submit_btn.click = AsyncMock(side_effect=lambda: call_counts.update({"iteration": call_counts["iteration"] + 1}))
+        submit_btn.click = AsyncMock(
+            side_effect=lambda: call_counts.update(
+                {"iteration": call_counts["iteration"] + 1}
+            )
+        )
         review_btn.is_visible = AsyncMock(side_effect=review_visible)
-        review_btn.click = AsyncMock(side_effect=lambda: call_counts.update({"iteration": call_counts["iteration"] + 1}))
+        review_btn.click = AsyncMock(
+            side_effect=lambda: call_counts.update(
+                {"iteration": call_counts["iteration"] + 1}
+            )
+        )
         next_btn.is_visible = AsyncMock(side_effect=next_visible)
         next_btn.click = AsyncMock()
 
@@ -492,6 +517,7 @@ class TestApplyEngineModalLoop:
 
     async def test_single_step_apply_submits(self, tmp_path, monkeypatch):
         import asyncio
+
         monkeypatch.setattr(asyncio, "sleep", AsyncMock())
         engine, page = self._make_engine(tmp_path)
         self._make_page_for_modal(page, nav_sequence=["submit"])
@@ -506,6 +532,7 @@ class TestApplyEngineModalLoop:
 
     async def test_multi_step_apply(self, tmp_path, monkeypatch):
         import asyncio
+
         monkeypatch.setattr(asyncio, "sleep", AsyncMock())
         engine, page = self._make_engine(tmp_path)
         self._make_page_for_modal(page, nav_sequence=["next", "next", "submit"])
@@ -519,6 +546,7 @@ class TestApplyEngineModalLoop:
 
     async def test_dry_run_discards_without_submit(self, tmp_path, monkeypatch):
         import asyncio
+
         monkeypatch.setattr(asyncio, "sleep", AsyncMock())
         engine, page = self._make_engine(tmp_path)
         self._make_page_for_modal(page, nav_sequence=["submit"])
@@ -531,11 +559,13 @@ class TestApplyEngineModalLoop:
         assert result["job_id"] == "99999"
         # Verify submit was NOT clicked
         from linkedin_mcp_server.scraping.applier import _DISCARD_BTN_SELECTOR
+
         discard = page.locator(_DISCARD_BTN_SELECTOR)
         discard.first.click.assert_awaited_once()
 
     async def test_review_then_submit(self, tmp_path, monkeypatch):
         import asyncio
+
         monkeypatch.setattr(asyncio, "sleep", AsyncMock())
         engine, page = self._make_engine(tmp_path)
         self._make_page_for_modal(page, nav_sequence=["next", "review", "submit"])

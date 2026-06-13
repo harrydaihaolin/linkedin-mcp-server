@@ -14,6 +14,8 @@ from linkedin_mcp_server.config.schema import DEFAULT_TOOL_TIMEOUT_SECONDS
 from linkedin_mcp_server.core.exceptions import AuthenticationError
 from linkedin_mcp_server.dependencies import get_ready_extractor, handle_auth_error
 from linkedin_mcp_server.error_handler import raise_tool_error
+from linkedin_mcp_server.scraping.applier import ApplyEngine
+from linkedin_mcp_server.tools.apply_profile import ApplyProfile
 
 logger = logging.getLogger(__name__)
 
@@ -149,3 +151,41 @@ def register_job_tools(
                 raise_tool_error(relogin_exc, "search_jobs")
         except Exception as e:
             raise_tool_error(e, "search_jobs")  # NoReturn
+
+    @mcp.tool(
+        timeout=tool_timeout,
+        title="Apply to Job",
+        annotations={"destructiveHint": True},
+        tags={"job", "apply"},
+        exclude_args=["extractor", "engine"],
+    )
+    async def apply_to_job(
+        job_id: str,
+        profile: ApplyProfile,
+        ctx: Context,
+        dry_run: bool = False,
+        extractor: Any | None = None,
+        engine: Any | None = None,
+    ) -> dict[str, Any]:
+        """
+        Apply to a LinkedIn Easy Apply job.
+
+        Args:
+            job_id: LinkedIn job ID (from search_jobs)
+            profile: Applicant profile and pre-filled answers
+            dry_run: If True, walks through the form and returns a preview
+                     without submitting. Use this to review questions first.
+        """
+        try:
+            extractor = extractor or await get_ready_extractor(
+                ctx, tool_name="apply_to_job"
+            )
+            engine = engine or ApplyEngine(extractor._page, ctx, profile)
+            return await engine.apply(job_id, dry_run=dry_run)
+        except AuthenticationError as e:
+            try:
+                await handle_auth_error(e, ctx)
+            except Exception as relogin_exc:
+                raise_tool_error(relogin_exc, "apply_to_job")
+        except Exception as e:
+            raise_tool_error(e, "apply_to_job")  # NoReturn

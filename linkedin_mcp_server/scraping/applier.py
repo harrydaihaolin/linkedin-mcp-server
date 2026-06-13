@@ -44,7 +44,11 @@ class ApplyEngine:
         for skill, years in p.years_of_experience.items():
             if skill.lower() in label_lower:
                 return str(years), "profile"
-        if "year" in label_lower and "experience" in label_lower and p.years_of_experience:
+        if (
+            "year" in label_lower
+            and "experience" in label_lower
+            and p.years_of_experience
+        ):
             first_years = next(iter(p.years_of_experience.values()))
             return str(first_years), "profile"
 
@@ -57,8 +61,14 @@ class ApplyEngine:
             (("state", "province"), p.state),
             (("zip", "postal"), p.zipcode),
             (("country",), p.country),
-            (("salary", "compensation"), str(p.desired_salary) if p.desired_salary else None),
-            (("current ctc", "current compensation"), str(p.current_ctc) if p.current_ctc else None),
+            (
+                ("salary", "compensation"),
+                str(p.desired_salary) if p.desired_salary else None,
+            ),
+            (
+                ("current ctc", "current compensation"),
+                str(p.current_ctc) if p.current_ctc else None,
+            ),
             (("notice",), str(p.notice_period_days) if p.notice_period_days else None),
             (("headline",), p.linkedin_headline),
             (("summary",), p.linkedin_summary),
@@ -81,7 +91,10 @@ class ApplyEngine:
 
         bool_mapping: list[tuple[tuple[str, ...], bool | None]] = [
             (("visa", "sponsorship"), p.requires_visa_sponsorship),
-            (("authorized", "work authorization", "eligible to work"), p.authorized_to_work),
+            (
+                ("authorized", "work authorization", "eligible to work"),
+                p.authorized_to_work,
+            ),
             (("citizen", "green card"), p.us_citizen_or_gc),
         ]
 
@@ -162,7 +175,9 @@ class ApplyEngine:
                 steps_completed += 1
                 continue
 
-            raise LinkedInScraperException("No navigation button found in Easy Apply modal")
+            raise LinkedInScraperException(
+                "No navigation button found in Easy Apply modal"
+            )
 
         raise LinkedInScraperException("Easy Apply modal exceeded step limit")
 
@@ -189,7 +204,9 @@ class ApplyEngine:
             )
             answer = result.text.strip() if result.text else ""
             if not answer:
-                logger.warning("LLM sampling returned empty answer for field: %r", label)
+                logger.warning(
+                    "LLM sampling returned empty answer for field: %r", label
+                )
                 return None, "llm_sampling"
             return answer, "llm_sampling"
         except Exception:
@@ -208,7 +225,11 @@ class ApplyEngine:
             if await upload.is_visible():
                 await upload.set_input_files(self._profile.resume_path)
                 questions_answered.append(
-                    {"field": "Resume", "answer": self._profile.resume_path, "source": "profile"}
+                    {
+                        "field": "Resume",
+                        "answer": self._profile.resume_path,
+                        "source": "profile",
+                    }
                 )
 
         # Text / number / email / tel
@@ -221,16 +242,22 @@ class ApplyEngine:
             answer, source = await self._resolve_text_answer(label, job_title, company)
             if answer is not None:
                 await inp.fill(str(answer))
-                questions_answered.append({"field": label, "answer": str(answer), "source": source})
+                questions_answered.append(
+                    {"field": label, "answer": str(answer), "source": source}
+                )
 
         # Select
         for sel in await modal.locator("select").all():
             if not await sel.is_visible():
                 continue
             label = await self._get_label(sel)
-            answer, source = await self._resolve_select_answer(sel, label, job_title, company)
+            answer, source = await self._resolve_select_answer(
+                sel, label, job_title, company
+            )
             if answer is not None:
-                questions_answered.append({"field": label, "answer": answer, "source": source})
+                questions_answered.append(
+                    {"field": label, "answer": answer, "source": source}
+                )
 
         # Radio groups
         await self._fill_radios(modal, job_title, company, questions_answered)
@@ -240,10 +267,14 @@ class ApplyEngine:
             if not await ta.is_visible():
                 continue
             label = await self._get_label(ta)
-            answer, source = await self._resolve_textarea_answer(label, job_title, company)
+            answer, source = await self._resolve_textarea_answer(
+                label, job_title, company
+            )
             if answer is not None:
                 await ta.fill(answer)
-                questions_answered.append({"field": label, "answer": answer, "source": source})
+                questions_answered.append(
+                    {"field": label, "answer": answer, "source": source}
+                )
 
         # Checkbox
         for cb in await modal.locator('input[type="checkbox"]').all():
@@ -353,7 +384,11 @@ class ApplyEngine:
                     if answer_candidate.lower() in radio_label.lower():
                         await radio.check()
                         questions_answered.append(
-                            {"field": question, "answer": radio_label, "source": "profile"}
+                            {
+                                "field": question,
+                                "answer": radio_label,
+                                "source": "profile",
+                            }
                         )
                         selected = True
                         break

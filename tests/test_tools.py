@@ -641,6 +641,102 @@ class TestJobTools:
         assert "search_results" in result["sections"]
         assert "pages_visited" not in result
 
+    async def test_apply_to_job_not_easy_apply(self, mock_context, tmp_path):
+        resume = tmp_path / "resume.pdf"
+        resume.write_bytes(b"%PDF")
+
+        expected = {
+            "status": "not_easy_apply",
+            "job_id": "12345",
+            "url": "https://www.linkedin.com/jobs/view/12345/",
+            "steps_completed": 0,
+            "questions_answered": [],
+        }
+        mock_engine = MagicMock()
+        mock_engine.apply = AsyncMock(return_value=expected)
+        mock_extractor = _make_mock_extractor({})
+
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+
+        tool_fn = await get_tool_fn(mcp, "apply_to_job")
+        result = await tool_fn(
+            "12345",
+            {"resume_path": str(resume)},
+            mock_context,
+            extractor=mock_extractor,
+            engine=mock_engine,
+        )
+        assert result["status"] == "not_easy_apply"
+        mock_engine.apply.assert_awaited_once_with("12345", dry_run=False)
+
+    async def test_apply_to_job_dry_run(self, mock_context, tmp_path):
+        resume = tmp_path / "resume.pdf"
+        resume.write_bytes(b"%PDF")
+
+        expected = {
+            "status": "dry_run",
+            "job_id": "12345",
+            "url": "https://www.linkedin.com/jobs/view/12345/",
+            "steps_completed": 2,
+            "questions_answered": [
+                {"field": "Phone number", "answer": "555-1234", "source": "profile"},
+            ],
+        }
+        mock_engine = MagicMock()
+        mock_engine.apply = AsyncMock(return_value=expected)
+        mock_extractor = _make_mock_extractor({})
+
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+
+        tool_fn = await get_tool_fn(mcp, "apply_to_job")
+        result = await tool_fn(
+            "12345",
+            {"resume_path": str(resume)},
+            mock_context,
+            dry_run=True,
+            extractor=mock_extractor,
+            engine=mock_engine,
+        )
+        assert result["status"] == "dry_run"
+        mock_engine.apply.assert_awaited_once_with("12345", dry_run=True)
+
+    async def test_apply_to_job_applied(self, mock_context, tmp_path):
+        resume = tmp_path / "resume.pdf"
+        resume.write_bytes(b"%PDF")
+
+        expected = {
+            "status": "applied",
+            "job_id": "12345",
+            "url": "https://www.linkedin.com/jobs/view/12345/",
+            "steps_completed": 3,
+            "questions_answered": [],
+        }
+        mock_engine = MagicMock()
+        mock_engine.apply = AsyncMock(return_value=expected)
+        mock_extractor = _make_mock_extractor({})
+
+        from linkedin_mcp_server.tools.job import register_job_tools
+
+        mcp = FastMCP("test")
+        register_job_tools(mcp)
+
+        tool_fn = await get_tool_fn(mcp, "apply_to_job")
+        result = await tool_fn(
+            "12345",
+            {"resume_path": str(resume)},
+            mock_context,
+            extractor=mock_extractor,
+            engine=mock_engine,
+        )
+        assert result["status"] == "applied"
+        assert result["steps_completed"] == 3
+
 
 class TestGetSidebarProfilesTool:
     async def test_get_sidebar_profiles_success(self, mock_context):
@@ -1167,6 +1263,7 @@ class TestToolTimeouts:
             "get_company_posts",
             "get_job_details",
             "search_jobs",
+            "apply_to_job",
             "get_inbox",
             "get_conversation",
             "search_conversations",
@@ -1198,6 +1295,7 @@ class TestToolTimeouts:
             "get_company_employees",
             "get_job_details",
             "search_jobs",
+            "apply_to_job",
             "get_inbox",
             "get_conversation",
             "search_conversations",
