@@ -169,3 +169,49 @@ class TestApplyEngineEarlyExits:
             "https://www.linkedin.com/jobs/view/12345/",
             wait_until="domcontentloaded",
         )
+
+
+class TestApplyEngineSampling:
+    def _make_engine(self, tmp_path):
+        from linkedin_mcp_server.tools.apply_profile import ApplyProfile
+        from linkedin_mcp_server.scraping.applier import ApplyEngine
+
+        resume = tmp_path / "resume.pdf"
+        resume.write_bytes(b"%PDF")
+        profile = ApplyProfile(resume_path=str(resume))
+        page = MagicMock()
+        ctx = MagicMock()
+        sampling_result = MagicMock()
+        sampling_result.text = "5 years"
+        ctx.sample = AsyncMock(return_value=sampling_result)
+        return ApplyEngine(page, ctx, profile), ctx
+
+    async def test_sample_answer_calls_ctx_sample(self, tmp_path):
+        engine, ctx = self._make_engine(tmp_path)
+        value, source = await engine._sample_answer(
+            "Years of experience with Kubernetes", "DevOps Engineer", "Acme Corp"
+        )
+        assert value == "5 years"
+        assert source == "llm_sampling"
+        ctx.sample.assert_awaited_once()
+        call_args = ctx.sample.call_args
+        prompt = call_args[0][0]
+        assert "Kubernetes" in prompt
+        assert "DevOps Engineer" in prompt
+        assert "Acme Corp" in prompt
+
+    async def test_sample_answer_returns_none_on_empty_text(self, tmp_path):
+        engine, ctx = self._make_engine(tmp_path)
+        empty_result = MagicMock()
+        empty_result.text = "   "
+        ctx.sample = AsyncMock(return_value=empty_result)
+        value, source = await engine._sample_answer("Some question", "Job", "Co")
+        assert value is None
+        assert source == "llm_sampling"
+
+    async def test_sample_answer_returns_none_on_exception(self, tmp_path):
+        engine, ctx = self._make_engine(tmp_path)
+        ctx.sample = AsyncMock(side_effect=Exception("sampling unavailable"))
+        value, source = await engine._sample_answer("Some question", "Job", "Co")
+        assert value is None
+        assert source == "llm_sampling"

@@ -176,6 +176,26 @@ class ApplyEngine:
             pass
         return "this job", "this company"
 
+    async def _sample_answer(
+        self, label: str, job_title: str, company: str
+    ) -> tuple[str | None, str]:
+        try:
+            result = await self._ctx.sample(
+                f"LinkedIn job application question.\n"
+                f"Job: {job_title} at {company}\n"
+                f'Question: "{label}"\n'
+                f"Answer briefly and professionally:",
+                max_tokens=128,
+            )
+            answer = result.text.strip() if result.text else ""
+            if not answer:
+                logger.warning("LLM sampling returned empty answer for field: %r", label)
+                return None, "llm_sampling"
+            return answer, "llm_sampling"
+        except Exception:
+            logger.warning("LLM sampling failed for field: %r", label, exc_info=True)
+            return None, "llm_sampling"
+
     async def _fill_step(
         self,
         modal: Any,
@@ -183,4 +203,4 @@ class ApplyEngine:
         company: str,
         questions_answered: list[dict[str, str]],
     ) -> None:
-        pass  # implemented in Tasks 4–5
+        pass  # implemented in Task 5
