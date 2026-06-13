@@ -48,3 +48,69 @@ class TestApplyProfile:
         assert profile.years_of_experience["Python"] == 5
         assert profile.requires_visa_sponsorship is False
         assert profile.desired_salary == 150000
+
+
+class TestApplyEngineMatching:
+    """Tests for pure label-matching logic — no Playwright mocks needed."""
+
+    def _make_engine(self, **profile_kwargs):
+        from unittest.mock import MagicMock
+        from linkedin_mcp_server.tools.apply_profile import ApplyProfile
+        from linkedin_mcp_server.scraping.applier import ApplyEngine
+
+        profile = ApplyProfile(resume_path="/tmp/resume.pdf", **profile_kwargs)
+        page = MagicMock()
+        ctx = MagicMock()
+        return ApplyEngine(page, ctx, profile)
+
+    def test_match_phone_number(self):
+        engine = self._make_engine(phone_number="555-1234")
+        value, source = engine._match_profile_text("Phone number")
+        assert value == "555-1234"
+        assert source == "profile"
+
+    def test_match_mobile(self):
+        engine = self._make_engine(phone_number="555-1234")
+        value, source = engine._match_profile_text("Mobile")
+        assert value == "555-1234"
+        assert source == "profile"
+
+    def test_match_first_name(self):
+        engine = self._make_engine(first_name="Jane")
+        value, source = engine._match_profile_text("First name")
+        assert value == "Jane"
+        assert source == "profile"
+
+    def test_match_years_of_experience_by_skill(self):
+        engine = self._make_engine(years_of_experience={"Python": 5})
+        value, source = engine._match_profile_text("Years of experience with Python")
+        assert value == "5"
+        assert source == "profile"
+
+    def test_match_salary(self):
+        engine = self._make_engine(desired_salary=150000)
+        value, source = engine._match_profile_text("Desired salary")
+        assert value == "150000"
+        assert source == "profile"
+
+    def test_no_match_returns_none(self):
+        engine = self._make_engine()
+        value, source = engine._match_profile_text("Describe your greatest achievement")
+        assert value is None
+
+    def test_match_bool_visa(self):
+        engine = self._make_engine(requires_visa_sponsorship=True)
+        value, source = engine._match_profile_bool("Do you require visa sponsorship?")
+        assert value == "Yes"
+        assert source == "profile"
+
+    def test_match_bool_authorized_no(self):
+        engine = self._make_engine(authorized_to_work=False)
+        value, source = engine._match_profile_bool("Are you authorized to work in the US?")
+        assert value == "No"
+        assert source == "profile"
+
+    def test_match_bool_no_match_returns_none(self):
+        engine = self._make_engine()
+        value, source = engine._match_profile_bool("Describe yourself")
+        assert value is None
