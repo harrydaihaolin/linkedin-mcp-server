@@ -90,3 +90,97 @@ class ApplyEngine:
                 return ("Yes" if value else "No"), "profile"
 
         return None, "profile"
+
+    async def apply(self, job_id: str, *, dry_run: bool = False) -> dict[str, Any]:
+        if not Path(self._profile.resume_path).exists():
+            raise ValueError(f"Resume file not found: {self._profile.resume_path}")
+
+        url = f"https://www.linkedin.com/jobs/view/{job_id}/"
+        await self._page.goto(url, wait_until="domcontentloaded")
+        await asyncio.sleep(2.0)
+
+        job_title, company = await self._extract_job_context()
+
+        easy_apply_btn = self._page.locator(_EASY_APPLY_SELECTOR).first
+        if not await easy_apply_btn.is_visible(timeout=5000):
+            return {
+                "status": "not_easy_apply",
+                "job_id": job_id,
+                "url": url,
+                "steps_completed": 0,
+                "questions_answered": [],
+            }
+
+        await easy_apply_btn.click()
+        await asyncio.sleep(1.0)
+
+        questions_answered: list[dict[str, str]] = []
+        steps_completed = 0
+
+        for _ in range(20):
+            modal = self._page.locator(_MODAL_SELECTOR)
+            if not await modal.is_visible(timeout=3000):
+                raise LinkedInScraperException("Easy Apply modal closed unexpectedly")
+
+            await self._fill_step(modal, job_title, company, questions_answered)
+
+            submit_btn = self._page.locator(_SUBMIT_BTN_SELECTOR)
+            if await submit_btn.is_visible(timeout=1000):
+                if dry_run:
+                    discard_btn = self._page.locator(_DISCARD_BTN_SELECTOR).first
+                    if await discard_btn.is_visible(timeout=2000):
+                        await discard_btn.click()
+                    return {
+                        "status": "dry_run",
+                        "job_id": job_id,
+                        "url": url,
+                        "steps_completed": steps_completed,
+                        "questions_answered": questions_answered,
+                    }
+                await submit_btn.click()
+                await asyncio.sleep(2.0)
+                steps_completed += 1
+                return {
+                    "status": "applied",
+                    "job_id": job_id,
+                    "url": url,
+                    "steps_completed": steps_completed,
+                    "questions_answered": questions_answered,
+                }
+
+            review_btn = self._page.locator(_REVIEW_BTN_SELECTOR)
+            if await review_btn.is_visible(timeout=1000):
+                await review_btn.click()
+                await asyncio.sleep(1.0)
+                steps_completed += 1
+                continue
+
+            next_btn = self._page.locator(_NEXT_BTN_SELECTOR)
+            if await next_btn.is_visible(timeout=1000):
+                await next_btn.click()
+                await asyncio.sleep(1.0)
+                steps_completed += 1
+                continue
+
+            raise LinkedInScraperException("No navigation button found in Easy Apply modal")
+
+        raise LinkedInScraperException("Easy Apply modal exceeded step limit")
+
+    async def _extract_job_context(self) -> tuple[str, str]:
+        try:
+            title = await self._page.evaluate("() => document.title")
+            if " at " in title:
+                job_part, rest = title.split(" at ", 1)
+                return job_part.strip(), rest.split(" | ")[0].strip()
+        except Exception:
+            pass
+        return "this job", "this company"
+
+    async def _fill_step(
+        self,
+        modal: Any,
+        job_title: str,
+        company: str,
+        questions_answered: list[dict[str, str]],
+    ) -> None:
+        pass  # implemented in Tasks 4–5

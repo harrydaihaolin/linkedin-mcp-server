@@ -114,3 +114,58 @@ class TestApplyEngineMatching:
         engine = self._make_engine()
         value, source = engine._match_profile_bool("Describe yourself")
         assert value is None
+
+
+from unittest.mock import AsyncMock, MagicMock
+
+
+class TestApplyEngineEarlyExits:
+    def _make_engine(self, tmp_path, **profile_kwargs):
+        from linkedin_mcp_server.tools.apply_profile import ApplyProfile
+        from linkedin_mcp_server.scraping.applier import ApplyEngine
+
+        profile = ApplyProfile(resume_path=str(tmp_path / "resume.pdf"), **profile_kwargs)
+        page = MagicMock()
+        page.goto = AsyncMock()
+        page.evaluate = AsyncMock(return_value="Software Engineer at Acme | LinkedIn")
+        ctx = MagicMock()
+        ctx.sample = AsyncMock()
+        return ApplyEngine(page, ctx, profile), page
+
+    async def test_raises_if_resume_not_found(self, tmp_path):
+        from linkedin_mcp_server.tools.apply_profile import ApplyProfile
+        from linkedin_mcp_server.scraping.applier import ApplyEngine
+
+        profile = ApplyProfile(resume_path=str(tmp_path / "nonexistent.pdf"))
+        page = MagicMock()
+        page.goto = AsyncMock()
+        engine = ApplyEngine(page, MagicMock(), profile)
+
+        with pytest.raises(ValueError, match="Resume file not found"):
+            await engine.apply("12345")
+
+        page.goto.assert_not_awaited()
+
+    async def test_not_easy_apply_when_button_absent(self, tmp_path):
+        resume = tmp_path / "resume.pdf"
+        resume.write_bytes(b"%PDF")
+        engine, page = self._make_engine(tmp_path)
+
+        # Easy Apply button not visible
+        mock_btn = MagicMock()
+        mock_btn.is_visible = AsyncMock(return_value=False)
+        mock_locator = MagicMock()
+        mock_locator.first = mock_btn
+        page.locator = MagicMock(return_value=mock_locator)
+
+        result = await engine.apply("12345")
+
+        assert result["status"] == "not_easy_apply"
+        assert result["job_id"] == "12345"
+        assert result["url"] == "https://www.linkedin.com/jobs/view/12345/"
+        assert result["steps_completed"] == 0
+        assert result["questions_answered"] == []
+        page.goto.assert_awaited_once_with(
+            "https://www.linkedin.com/jobs/view/12345/",
+            wait_until="domcontentloaded",
+        )
